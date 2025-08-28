@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="UTF-8">
+<title>🎮 משחק ההרפתקה - סופי</title>
+<style>
+body { margin:0; padding:0; font-family:'Segoe UI',Tahoma,sans-serif; background: linear-gradient(to bottom, #1a2a6c, #b21f1f, #fdbb2d); color:#fff; text-align:center; overflow:hidden; }
+#hud { position:absolute; top:10px; left:10px; right:10px; display:flex; justify-content:space-between; align-items:center; font-size:18px; z-index:100; }
+#livesBar { width:150px; height:20px; background: rgba(255,255,255,0.2); border-radius:10px; overflow:hidden; margin-left:10px; }
+#livesFill { height:100%; width:100%; background:linear-gradient(to right,#ff0000,#ff8080); }
+#progress { position:relative; width:300px; height:25px; background: rgba(255,255,255,0.2); border-radius:10px; overflow:hidden; margin:0 auto; }
+#progressFill { height:100%; width:0%; background: linear-gradient(to right,#00ffcc,#0066ff); transition: width 0.3s; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:bold; color:#fff; }
+#gameArea { position:relative; margin:60px auto 20px; width:600px; height:400px; border:3px solid #fff; border-radius:15px; overflow:hidden; background:rgba(0,0,0,0.3); }
+.player { width:40px; height:40px; background:radial-gradient(circle,#00ffcc,#0066ff); border-radius:50%; position:absolute; bottom:10px; left:280px; transition:transform 0.1s; }
+.coin { font-size:24px; position:absolute; }
+.heart { font-size:26px; position:absolute; }
+.enemy { font-size:28px; position:absolute; }
+#controls { margin-top:10px; }
+button { padding:10px 20px; border:none; border-radius:8px; background:#28a745; color:white; font-size:16px; cursor:pointer; margin:5px; }
+button:hover { background:#218838; }
+#gameOver { position:absolute; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); color:#fff; display:flex; flex-direction:column; justify-content:center; align-items:center; font-size:28px; display:none; }
+#shop { margin:20px auto; width:600px; padding:15px; background:rgba(255,255,255,0.1); border-radius:10px; }
+#shop h2 { margin-bottom:10px; color:#ffd700; }
+.shop-item { margin:8px; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div>❤️ חיים:</div>
+  <div id="livesBar"><div id="livesFill"></div></div>
+  <div id="progress"><div id="progressFill"></div></div>
+  <div id="score">נקודות: 0</div>
+</div>
+
+<div id="gameArea">
+  <div class="player" id="player"></div>
+  <div id="gameOver">
+    <div>💀 נגמרו החיים!</div>
+    <button onclick="restartGame()">שחק שוב</button>
+  </div>
+</div>
+
+<div id="controls">
+  <button onclick="movePlayer(-1)">⬅ שמאלה</button>
+  <button onclick="movePlayer(1)">➡ ימינה</button>
+</div>
+
+<div id="shop">
+  <h2>🛒 חנות שדרוגים</h2>
+  <div class="shop-item">⚡ מהירות (50 נק') <span id="speedLevel"></span> <button onclick="buyUpgrade('speed')">קנה</button></div>
+  <div class="shop-item">🛡️ הגנה (100 נק') <span id="defenseLevel"></span> <button onclick="buyUpgrade('defense')">קנה</button></div>
+  <div class="shop-item">❤️ הגדלת חיים מקס' (150 נק') <span id="lifeLevel"></span> <button onclick="buyUpgrade('maxLife')">קנה</button></div>
+</div>
+
+<script>
+const gameArea=document.getElementById("gameArea");
+const player=document.getElementById("player");
+const scoreEl=document.getElementById("score");
+const progressFill=document.getElementById("progressFill");
+const livesFill=document.getElementById("livesFill");
+const gameOverScreen=document.getElementById("gameOver");
+const speedLevelEl=document.getElementById("speedLevel");
+const defenseLevelEl=document.getElementById("defenseLevel");
+const lifeLevelEl=document.getElementById("lifeLevel");
+
+let score=0,lives=100,maxLives=100;
+let level=1;
+let moveStep=40;
+let spawnInterval;
+let upgrades={speed:0,defense:0,maxLife:0};
+let shieldHits=0;
+let baseInterval=1500;
+
+function getMaxLevel(type){
+  if(level===1) return 5;
+  if(level===2) return 7;
+  if(level===3) return 9;
+  return 10;
+}
+function getRequiredPoints(lvl){ return 200*lvl; }
+function getLevelMinPoints(lvl){ return lvl>1?getRequiredPoints(lvl-1):0; }
+function getLevelMaxPoints(lvl){ return getRequiredPoints(lvl)-getLevelMinPoints(lvl); }
+
+function updateHUD(){
+  scoreEl.textContent=`נקודות: ${score} | שלב ${level}`;
+  let stageMin=getLevelMinPoints(level);
+  let stageMax=getLevelMaxPoints(level);
+  let stagePoints=Math.min(score-stageMin, stageMax);
+  progressFill.style.width=(stagePoints/stageMax*100)+"%";
+  progressFill.textContent=`נקודות ${stagePoints} מתוך ${stageMax} | שלב ${level}`;
+  livesFill.style.width=(lives/maxLives*100)+"%";
+  speedLevelEl.textContent=`שלב ${level} – רמה: ${upgrades.speed}/${getMaxLevel('speed')}`;
+  defenseLevelEl.textContent=`שלב ${level} – רמה: ${upgrades.defense}/${getMaxLevel('defense')}`;
+  lifeLevelEl.textContent=`שלב ${level} – רמה: ${upgrades.maxLife}/${getMaxLevel('maxLife')}`;
+}
+
+function movePlayer(dir){
+  let left=parseInt(player.style.left||280);
+  left=Math.max(0,Math.min(560,left+dir*moveStep));
+  player.style.left=left+"px";
+}
+
+function spawnObject(){
+  let obj=document.createElement("div");
+  const type=Math.random();
+  if(type<0.6){obj.className="coin";obj.textContent="🟡";}
+  else if(type<0.8){obj.className="heart";obj.textContent="❤️";}
+  else{obj.className="enemy";obj.textContent="💀";}
+  obj.style.left=Math.floor(Math.random()*570)+"px";
+  obj.style.top="-40px";
+  gameArea.appendChild(obj);
+
+  let fallSpeed = 4 - upgrades.speed*0.2;
+  if(fallSpeed<1) fallSpeed=1;
+
+  const fall=setInterval(()=>{
+    const objTop=obj.offsetTop, objLeft=obj.offsetLeft, playerLeft=player.offsetLeft;
+    obj.style.top=(objTop+fallSpeed)+"px";
+
+    if(objTop>350 && objTop<400 && Math.abs(objLeft-playerLeft)<40){
+      if(obj.classList.contains("coin")) score+=10;
+      else if(obj.classList.contains("heart")) lives=Math.min(maxLives,lives+20);
+      else if(obj.classList.contains("enemy")){
+        if(shieldHits>0){ shieldHits--; console.log("הגנה חוסמת פגיעה!"); }
+        else{
+          let damage=20-upgrades.defense; if(damage<1) damage=1;
+          lives-=damage;
+        }
+      }
+      obj.remove(); clearInterval(fall); checkLevelUp(); updateHUD();
+    }
+    if(objTop>400){ obj.remove(); clearInterval(fall);}
+  },50);
+}
+
+function updateSpawnSpeed() {
+  clearInterval(spawnInterval);
+  let interval = baseInterval - upgrades.speed*100;
+  if(interval<300) interval=300;
+  spawnInterval=setInterval(spawnObject, interval);
+}
+
+function checkLevelUp(){
+  while(score>=getRequiredPoints(level)){
+    level++; alert("🎉 עברת לשלב "+level+"!");
+  }
+  if(lives<=0) endGame();
+}
+
+function startGame(){
+  score=0;lives=100;maxLives=100;level=1;upgrades={speed:0,defense:0,maxLife:0}; shieldHits=0; moveStep=40;
+  gameOverScreen.style.display="none"; updateHUD();
+  updateSpawnSpeed();
+}
+
+function endGame(){ clearInterval(spawnInterval); gameOverScreen.style.display="flex"; }
+
+function restartGame(){
+  while(gameArea.children.length>1){ gameArea.removeChild(gameArea.lastChild); }
+  startGame();
+}
+
+function buyUpgrade(type){
+  let availablePoints = score - getLevelMinPoints(level);
+  let maxLevel = getMaxLevel(type);
+  if(type==="speed" && availablePoints>=50 && upgrades.speed<maxLevel){ 
+      score -=50; upgrades.speed++; moveStep+=5; updateSpawnSpeed(); alert(`⚡ מהירות עלתה לרמה ${upgrades.speed}`);
+  } 
+  else if(type==="defense" && availablePoints>=100 && upgrades.defense<maxLevel){ 
+      score -=100; upgrades.defense++; shieldHits++; alert(`🛡️ הגנה עלתה לרמה ${upgrades.defense} – חסימת פגיעה אחת!`);
+  }
+  else if(type==="maxLife" && availablePoints>=150 && upgrades.maxLife<maxLevel){ 
+      score -=150; upgrades.maxLife++; maxLives+=20; lives=maxLives; alert(`❤️ חיים מקסימליים עלו לרמה ${upgrades.maxLife}`);
+  }
+  else{alert("אי אפשר לקנות – אולי אין מספיק נקודות או הגעת לרמה מקסימלית!");}
+  updateHUD();
+}
+
+startGame();
+</script>
+</body>
+</html>
+
+
